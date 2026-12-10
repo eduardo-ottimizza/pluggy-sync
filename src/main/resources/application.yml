@@ -1,0 +1,19 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: pluggy-sync
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/pluggy}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+    driver-class-name: ${DB_DRIVER:org.postgresql.Driver}
+  jpa:
+    hibernate:
+      ddl-auto: ${DDL_AUTO:update}
+    open-in-view: false
+
+pluggy:
+  service:
+    url: ${PLUGGY_SERVICE_URL:https://api.pluggy.ai}
