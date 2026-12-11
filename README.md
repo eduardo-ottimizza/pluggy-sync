@@ -29,3 +29,17 @@ Body (JSON):
 Retorna todas as conexões salvas com esse `clientUserId`, com o JSON completo em `information`.
 
 ##
+
+### `POST /pluggy/items/delete`: apagar itens na Pluggy
+
+Apaga cada item na Pluggy (`DELETE /items/{id}`) em paralelo, com até 10 chamadas simultâneas. O banco local não é alterado: as linhas de `pluggy_connections` continuam lá. Os ids que falharam aparecem em `failures` e são gravados na tabela `pluggy_delete_fails`.
+
+Header obrigatório:
+
+- `X-API-KEY`: chave da API da Pluggy. É repassada para a Pluggy e não é guardada.
+
+Body (JSON), de 1 a 5000 ids por requisição:
+
+```json
+{ "itemIds": ["e8618886-b3ab-4a54-88e7-e0f8dffd8da8", "b233fefc-0aa6-42bf-b7ca-710d17e69085"] }
+```
