@@ -32,7 +32,7 @@ Retorna todas as conexões salvas com esse `clientUserId`, com o JSON completo e
 
 ### `POST /pluggy/items/delete`: apagar itens na Pluggy
 
-Apaga cada item na Pluggy (`DELETE /items/{id}`) em paralelo, com até 10 chamadas simultâneas. O banco local não é alterado: as linhas de `pluggy_connections` continuam lá. Os ids que falharam aparecem em `failures` e são gravados na tabela `pluggy_delete_fails`.
+Apaga cada item na Pluggy (`DELETE /items/{id}`) em lotes de 100 ids. Dentro de cada lote, até 10 chamadas rodam ao mesmo tempo, e há uma pausa entre os lotes (`pluggy.delete.batch-delay-ms`, padrão `1000` ms). O banco local não é alterado: as linhas de `pluggy_connections` continuam lá. Os ids que falharam aparecem em `failures` e são gravados na tabela `pluggy_delete_fails`.
 
 Header obrigatório:
 

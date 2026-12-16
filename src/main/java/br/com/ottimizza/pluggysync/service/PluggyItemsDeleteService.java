@@ -40,17 +40,20 @@ public class PluggyItemsDeleteService {
     private static final Logger log = LoggerFactory.getLogger(PluggyItemsDeleteService.class);
     private static final String ITEMS_PATH = "/items/";
     private static final Pattern VALID_ID = Pattern.compile("^[A-Za-z0-9-]{1,64}$");
+    private static final int BATCH_SIZE = 100;
     private static final int MAX_MESSAGE_LENGTH = 300;
 
     private final RestTemplate restTemplate;
     private final PluggyDeleteFailRepository failRepository;
     private final String baseUrl;
     private final ExecutorService executor;
+    private final long batchDelayMs;
 
     public PluggyItemsDeleteService(RestTemplateBuilder builder,
                                     PluggyDeleteFailRepository failRepository,
                                     @Value("${pluggy.service.url:https://api.pluggy.ai}") String baseUrl,
-                                    @Value("${pluggy.delete.concurrency:10}") int concurrency) {
+                                    @Value("${pluggy.delete.concurrency:10}") int concurrency,
+                                    @Value("${pluggy.delete.batch-delay-ms:1000}") long batchDelayMs) {
         this.restTemplate = builder
                 .setConnectTimeout(Duration.ofSeconds(10))
                 .setReadTimeout(Duration.ofSeconds(30))
@@ -58,6 +61,7 @@ public class PluggyItemsDeleteService {
         this.failRepository = failRepository;
         this.baseUrl = baseUrl;
         this.executor = Executors.newFixedThreadPool(Math.max(1, concurrency));
+        this.batchDelayMs = Math.max(0, batchDelayMs);
     }
 
     @PreDestroy
@@ -68,25 +72,33 @@ public class PluggyItemsDeleteService {
     public DeleteItemsResult deleteItems(List<String> rawIds, String apiKey) {
         List<String> ids = normalize(rawIds);
 
-        List<CompletableFuture<ItemOutcome>> futures = new ArrayList<>(ids.size());
-        for (String id : ids) {
-            futures.add(CompletableFuture.supplyAsync(() -> deleteOne(id, apiKey), executor));
-        }
-
         int deleted = 0;
         int alreadyGone = 0;
         int failed = 0;
         List<FailedItem> failures = new ArrayList<>();
 
-        for (CompletableFuture<ItemOutcome> future : futures) {
-            ItemOutcome outcome = future.join();
-            if (outcome.kind == Kind.DELETED) {
-                deleted++;
-            } else if (outcome.kind == Kind.ALREADY_GONE) {
-                alreadyGone++;
-            } else {
-                failed++;
-                failures.add(new FailedItem(outcome.itemId, outcome.status, outcome.message));
+        for (int from = 0; from < ids.size(); from += BATCH_SIZE) {
+            List<String> batch = ids.subList(from, Math.min(from + BATCH_SIZE, ids.size()));
+
+            List<CompletableFuture<ItemOutcome>> futures = new ArrayList<>(batch.size());
+            for (String id : batch) {
+                futures.add(CompletableFuture.supplyAsync(() -> deleteOne(id, apiKey), executor));
+            }
+
+            for (CompletableFuture<ItemOutcome> future : futures) {
+                ItemOutcome outcome = future.join();
+                if (outcome.kind == Kind.DELETED) {
+                    deleted++;
+                } else if (outcome.kind == Kind.ALREADY_GONE) {
+                    alreadyGone++;
+                } else {
+                    failed++;
+                    failures.add(new FailedItem(outcome.itemId, outcome.status, outcome.message));
+                }
+            }
+
+            if (from + BATCH_SIZE < ids.size()) {
+                pauseBetweenBatches();
             }
         }
 
@@ -117,6 +129,17 @@ public class PluggyItemsDeleteService {
             return ItemOutcome.failed(id, status, truncate(e.getResponseBodyAsString()));
         } catch (RestClientException e) {
             return ItemOutcome.failed(id, 0, truncate(e.getMessage()));
+        }
+    }
+
+    private void pauseBetweenBatches() {
+        if (batchDelayMs == 0) {
+            return;
+        }
+        try {
+            Thread.sleep(batchDelayMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
