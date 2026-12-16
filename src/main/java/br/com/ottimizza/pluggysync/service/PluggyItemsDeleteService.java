@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 import jakarta.annotation.PreDestroy;
@@ -48,12 +49,16 @@ public class PluggyItemsDeleteService {
     private final String baseUrl;
     private final ExecutorService executor;
     private final long batchDelayMs;
+    private final long minIntervalNanos;
+    private final Object rateLock = new Object();
+    private long nextAllowedNanos = 0;
 
     public PluggyItemsDeleteService(RestTemplateBuilder builder,
                                     PluggyDeleteFailRepository failRepository,
                                     @Value("${pluggy.service.url:https://api.pluggy.ai}") String baseUrl,
                                     @Value("${pluggy.delete.concurrency:10}") int concurrency,
-                                    @Value("${pluggy.delete.batch-delay-ms:1000}") long batchDelayMs) {
+                                    @Value("${pluggy.delete.batch-delay-ms:1000}") long batchDelayMs,
+                                    @Value("${pluggy.delete.max-requests-per-minute:200}") int maxRequestsPerMinute) {
         this.restTemplate = builder
                 .setConnectTimeout(Duration.ofSeconds(10))
                 .setReadTimeout(Duration.ofSeconds(30))
@@ -62,6 +67,7 @@ public class PluggyItemsDeleteService {
         this.baseUrl = baseUrl;
         this.executor = Executors.newFixedThreadPool(Math.max(1, concurrency));
         this.batchDelayMs = Math.max(0, batchDelayMs);
+        this.minIntervalNanos = TimeUnit.MINUTES.toNanos(1) / Math.max(1, maxRequestsPerMinute);
     }
 
     @PreDestroy
@@ -114,6 +120,8 @@ public class PluggyItemsDeleteService {
             return ItemOutcome.failed(id, 400, "id com formato inválido");
         }
 
+        acquireRequestSlot();
+
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-API-KEY", apiKey);
 
@@ -129,6 +137,23 @@ public class PluggyItemsDeleteService {
             return ItemOutcome.failed(id, status, truncate(e.getResponseBodyAsString()));
         } catch (RestClientException e) {
             return ItemOutcome.failed(id, 0, truncate(e.getMessage()));
+        }
+    }
+
+    private void acquireRequestSlot() {
+        long waitNanos;
+        synchronized (rateLock) {
+            long now = System.nanoTime();
+            long slot = Math.max(now, nextAllowedNanos);
+            nextAllowedNanos = slot + minIntervalNanos;
+            waitNanos = slot - now;
+        }
+        if (waitNanos > 0) {
+            try {
+                TimeUnit.NANOSECONDS.sleep(waitNanos);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
